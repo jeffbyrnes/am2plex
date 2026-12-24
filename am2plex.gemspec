@@ -5,7 +5,7 @@ require_relative 'lib/am2plex/version'
 Gem::Specification.new do |spec|
   spec.name    = 'am2plex'
   spec.version = Am2plex::VERSION
-  spec.authors = ['Jeff Byrnes']
+  spec.authors = ['Jon Maddox', 'Jeff Byrnes']
   spec.email   = ['thejeffbyrnes@gmail.com']
 
   spec.summary     = 'Import Apple Music play counts, skips, and ratings into a Plex library.'
