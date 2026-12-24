@@ -6,7 +6,7 @@ Gem::Specification.new do |spec|
   spec.name    = 'am2plex'
   spec.version = Am2plex::VERSION
   spec.authors = ['Jon Maddox', 'Jeff Byrnes']
-  spec.email   = ['thejeffbyrnes@gmail.com']
+  spec.email   = ['jon@jonmaddox.com', 'thejeffbyrnes@gmail.com']
 
   spec.summary     = 'Import Apple Music play counts, skips, and ratings into a Plex library.'
   spec.description = <<~DESC
