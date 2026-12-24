@@ -32,12 +32,12 @@ module Am2plex
     def report_server_info
       puts 'Here is some information about your Plex server'
       puts "Found Account IDs: #{PlexMetadataItemView.distinct.pluck(:account_id).compact.join(', ')}"
-      puts "Found Devices IDs: #{PlexMetadataItemView.distinct.pluck(:device_id).compact.join(', ')}\n\n"
+      puts "Found Device IDs: #{PlexMetadataItemView.distinct.pluck(:device_id).compact.join(', ')}\n\n"
     end
 
     def confirm_or_abort
       puts 'This will update the Plex database. Are you sure you want to continue? (y/n)'
-      return if $stdin.gets.chomp == 'y'
+      return if $stdin.gets&.strip&.casecmp?('y')
 
       puts 'Exiting...'
       exit 0
@@ -136,7 +136,10 @@ module Am2plex
     end
 
     def import(matched)
-      matched.each { |apple_music_track, track| import_track(apple_music_track, track) }
+      PlexTrack.transaction do
+        matched.each { |apple_music_track, track| import_track(apple_music_track, track) }
+      end
+      puts "Imported history for #{matched.size} matched tracks."
     end
 
     def import_track(apple_music_track, track)
@@ -144,8 +147,8 @@ module Am2plex
       last_played_date = apple_music_track['Play Date UTC'] || apple_music_track['Date Modified'] || @default_date
       skip_count = apple_music_track['Skip Count']
       last_skipped_date = apple_music_track['Skip Date'] || apple_music_track['Date Modified'] || @default_date
-      track_rating = apple_music_track['Rating'] / 10 if apple_music_track['Rating']
-      album_rating = apple_music_track['Album Rating'] / 10 if apple_music_track['Album Rating']
+      track_rating = apple_music_track['Rating'] / 10.0 if apple_music_track['Rating']
+      album_rating = apple_music_track['Album Rating'] / 10.0 if apple_music_track['Album Rating']
 
       puts "Importing details of #{apple_music_track['Artist']} - " \
            "#{apple_music_track['Album']} - #{apple_music_track['Name']}"
@@ -160,18 +163,14 @@ module Am2plex
       puts 'Importing plays to plex database...'
       puts "Play Count: #{play_count}"
       puts "Last Played: #{last_played_date}\n\n"
-      play_count.times do
-        track.add_listen_at(last_played_date, @config['account_id'], @config['device_id'])
-      end
+      track.add_listens(play_count, last_played_date, @config['account_id'], @config['device_id'])
     end
 
     def import_skips(track, skip_count, last_skipped_date)
       puts 'Importing skips to plex database...'
       puts "Skip Count: #{skip_count}"
       puts "Last Skipped: #{last_skipped_date}\n\n"
-      skip_count.times do
-        track.add_skip_at(last_skipped_date, @config['account_id'], @config['device_id'])
-      end
+      track.add_skips(skip_count, last_skipped_date, @config['account_id'])
     end
 
     def import_track_rating(track, track_rating)

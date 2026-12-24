@@ -8,6 +8,7 @@ module Am2plex
     module_function
 
     DEFAULT_CONFIG = 'config.yml'
+    LEGACY_CONFIG = 'config/config.yml'
 
     def start(argv)
       options = { config: DEFAULT_CONFIG, dry_run: false }
@@ -20,6 +21,12 @@ module Am2plex
     rescue Am2plex::Error => e
       warn "Error: #{e.message}"
       exit 1
+    end
+
+    def default_config
+      return DEFAULT_CONFIG if File.exist?(DEFAULT_CONFIG) || !File.exist?(LEGACY_CONFIG)
+
+      LEGACY_CONFIG
     end
 
     def parse!(argv, options)

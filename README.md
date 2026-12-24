@@ -1,170 +1,62 @@
-# am2plex — Apple Music → Plex
+# am2plex — Apple Music to Plex
 
-`am2plex` imports your listening history from Apple Music into Plex, so you can
-move to Plexamp and off the streaming services.
+Import play counts, skip counts, last-played and last-skipped dates, and track and album ratings from an Apple Music library export into a copy of your Plex database.
 
-It imports:
+## Install
 
-- track play counts + last-played date
-- track skip counts + last-skipped date
-- track ratings
-- album ratings
+Use Ruby 3.2 or later. From a checkout:
 
-You control which tracks are considered by setting a minimum play count and skip
-count. The tool errs on the side of avoiding false positives — it may not import
-_everything_, but it works hard not to attach your history to the wrong track.
+```sh
+gem build am2plex.gemspec
+gem install ./am2plex-*.gem
+am2plex --version
+```
 
-## How it works
+To work on the code, run `bundle install` and use `bundle exec am2plex`.
 
-1. Export your Apple Music library to an XML file.
-2. Copy your Plex SQLite database somewhere safe to work against.
-3. Point a `config.yml` at both files and run a **dry run** to see how well it matches.
-4. (Optional) Adjust matches with mapping files, based on the dry-run reports.
-5. Run it for real to import the data into your copy of the Plex DB.
-6. Move the updated database back into place.
+## Prepare the files
 
-## Installation
+1. In Music, choose **File → Library → Export Library…** and save the XML.
+2. Stop Plex Media Server before copying its database. Keep an untouched backup and use a separate working copy for the import. If Plex has pending SQLite journal files, use a consistent database backup rather than copying the main file alone.
+3. Copy [the example config](config/config.yml) alongside the XML and working database. Update the paths and import settings.
 
-`am2plex` is a Ruby gem that installs an `am2plex` executable onto your `$PATH`.
+By default, `am2plex` looks for `config.yml` in the current directory, then `config/config.yml`. Use `--config PATH` to choose another file. Relative paths in the YAML are resolved from that file's directory.
 
-You need SQLite and a Ruby (>= 3.2):
+| Setting | Purpose |
+| --- | --- |
+| `library` | Apple Music library export. Defaults to `apple-music.xml`. |
+| `database` | Working copy of the Plex database. Defaults to `plexdb.sqlite`. |
+| `minimum_plays`, `minimum_skips` | A track qualifies if it meets either threshold. Defaults to 3 plays and 2 skips. The thresholds also apply to tracks with ratings. |
+| `default_date` | Fallback when a track has neither a play or skip date nor a modified date. Use `YYYY-MM-DD`. |
+| `account_id`, `device_id` | Account that receives the history and device attributed to imported plays. A dry run lists IDs found in the database's play history. |
+| `import_plays`, `import_skips`, `import_track_ratings`, `import_album_ratings` | Enable each type of import independently. All default to `true`. |
+| `artist_mapping`, `album_mapping`, `track_mapping` | Optional JSON files mapping Apple Music names to Plex names. Defaults to the corresponding `*_mapping.json` filenames next to the config. |
 
-    brew install sqlite3
+## Preview and refine matches
 
-Then build and install the gem from a checkout of this repo:
+```sh
+am2plex --config config/config.yml --dry-run
+```
 
-    gem build am2plex.gemspec
-    gem install ./am2plex-*.gem
+A dry run opens the Plex database read-only and writes `missing_tracks.json`, `missing_albums.json`, and `missing_artists.json` in the current directory. Keep any existing copies of those reports you want to retain.
 
-That puts `am2plex` on your `$PATH`. Verify with:
+The importer considers tracks with local file paths and skips Apple Music streaming tracks. It first looks for a unique matching file path. For mirrored libraries with a `Media/Music` directory on both sides, it compares paths below that directory. If the path fails to identify a track, it compares normalized album and track titles. Artist and track number can resolve ties. Tracks with unresolved ties appear in the missing reports.
 
-    am2plex --version
+Use those reports as starting points for mapping files. Move a copy beside your config, rename it to the corresponding `*_mapping.json`, and change the values to the names used in Plex. For example, an artist mapping could contain `{"Jay Z": "JAY-Z"}`. Artist mappings help resolve ties during title matching. Album and track mappings change the names used for that lookup.
 
-> **Working on the gem itself?** Use Bundler instead of installing:
-> `bundle install`, then run `bundle exec exe/am2plex ...`.
+## Import
 
-## Usage
+```sh
+am2plex --config config/config.yml
+```
 
-    am2plex [options]
+Check the selected account and device in the config, then confirm the prompt. The import adds plays and skips to the database's existing counts. Running it twice against the same copy adds those counts twice. Start from the untouched backup if you need to repeat an import with different settings.
 
-    -c, --config PATH   Path to the config file (default: config.yml)
-    -n, --dry-run       Preview matches and write reports without touching the Plex DB
-    -v, --version       Print version and exit
-    -h, --help          Print this help and exit
+With Plex stopped, replace its database with the updated copy at the original path, retaining the original filename and permissions. Start Plex and check that history and ratings appear under the intended account.
 
-`am2plex` reads everything it needs from a single config file. By default it
-looks for `config.yml` in the current directory; use `--config` to point
-elsewhere. A good workflow is to keep the config, your library export, and your
-Plex DB copy together in one directory and run `am2plex` from there.
+## Run the checks
 
-## Configuration
-
-The config is a YAML file. All paths in it are resolved **relative to the config
-file's own location** (absolute paths work too), so you can keep everything in
-one directory and run from there. See
-[`config/config.yml`](config/config.yml) for a complete example.
-
-| key | type | info |
-| --- | --- | --- |
-| `library` | path | Your exported Apple Music library XML |
-| `database` | path | A copy of your Plex SQLite database |
-| `artist_mapping` | path | Optional manual artist name mappings (see below) |
-| `album_mapping` | path | Optional manual album name mappings |
-| `track_mapping` | path | Optional manual track name mappings |
-| `minimum_plays` | int | Minimum number of plays for a track to be considered for import |
-| `minimum_skips` | int | Minimum number of skips for a track to be considered for import |
-| `default_date` | date | `yyyy-mm-dd` used when a play/skip has no timestamp in the Apple Music export |
-| `account_id` | int | Your Plex account ID (plays/skips are attributed to it) |
-| `device_id` | int | The Plex device ID to attribute plays/skips to |
-| `import_plays` | bool | Import track play counts |
-| `import_skips` | bool | Import track skip counts |
-| `import_track_ratings` | bool | Import track ratings |
-| `import_album_ratings` | bool | Import album ratings |
-
-`minimum_plays` and `minimum_skips` are the big dials: they decide whether you
-have a ton of matched songs (and mapping work) or only a little. **Run a few dry
-runs with different values before doing any manual mapping.**
-
-### Finding your account & device IDs
-
-Run a dry run (below) and it prints the account and device IDs found on your
-server.
-
-- **Account ID** — if there's only one, use it. If there are several, the
-  lowest-numbered one is usually your own (the server owner's) account.
-- **Device ID** — pick any; it doesn't really matter which device your imported
-  plays are attributed to.
-
-## Preparing your data
-
-### Export your Apple Music library
-
-1. Open the Music app and go to **File → Library → Export Library…**
-2. Save the XML somewhere and point `library:` in your config at it.
-
-### Copy your Plex database
-
-Always work against a **copy** — never the live database.
-
-1. Export a Plex database backup at **Plex → Settings → Troubleshooting**.
-2. Point `database:` in your config at the copy.
-
-## Do a dry run
-
-    am2plex --config config/config.yml --dry-run
-
-A dry run modifies nothing. It reports how many tracks were read, filtered,
-matched, and missed, and writes three report files into the current directory:
-
-- `missing_tracks.json`
-- `missing_albums.json`
-- `missing_artists.json`
-
-### Improving matches with mapping files
-
-The three `missing_*.json` reports double as templates for **mapping files**, which
-override how an Apple Music name is looked up in Plex. To use them, copy a report
-next to your config and rename it:
-
-- `missing_artists.json` → `artist_mapping.json`
-- `missing_albums.json` → `album_mapping.json`
-- `missing_tracks.json` → `track_mapping.json`
-
-Then reference them from your config (`artist_mapping:`, `album_mapping:`,
-`track_mapping:`) and edit the **values** to match what's in your Plex library.
-Each entry is `"Apple Music name": "Plex name"`. For example, if Apple has the
-artist `Jay Z` but Plex has `JAY-Z`:
-
-    { "Jay Z": "JAY-Z" }
-
-On the next run, that mapping is used to find the artist/album/track in Plex.
-
-**Tip:** fix artists first — it does the most to unlock track matches — then
-albums. Common causes of a miss:
-
-- smart quotes and em dashes (we try to fix these, but not always successfully)
-- a missing `The`
-- `…` vs `...`
-- a `- EP`, `- Single`, or `(Deluxe Edition)` suffix on the album/track name
-
-You'll also see genuinely missing artists and albums — modern music you
-streamed but never added to your local library.
-
-## Do it for real
-
-Once you're happy with the match count:
-
-1. **Stop Plex Server** — this is critical.
-2. Locate the live Plex database, make a backup copy, and **never touch that backup**.
-3. Copy the live database to your working directory and point `database:` at it.
-4. Run the import (no `--dry-run`); confirm the prompt:
-
-        am2plex --config config/config.yml
-
-5. Rename the updated copy back to `com.plexapp.plugins.library.db` and move it
-   back where it came from (mind file permissions).
-6. Start Plex Server back up.
-
-## Enjoy
-
-That should be it. A million problems may still arise, but this does its best.
+```sh
+bundle exec rubocop
+bundle exec ruby -Ilib test/import_test.rb
+```

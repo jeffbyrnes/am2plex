@@ -4,23 +4,33 @@ require 'active_record'
 
 module Am2plex
   # Per-account state for a metadata item: rating, view/skip counts, timestamps.
-  class PlexMetadataItemSetting < ActiveRecord::Base
+  class PlexMetadataItemSetting < Database::Record
     self.table_name = 'metadata_item_settings'
   end
 
   # A single recorded play of a metadata item (one row per listen).
-  class PlexMetadataItemView < ActiveRecord::Base
+  class PlexMetadataItemView < Database::Record
     self.table_name = 'metadata_item_views'
   end
 
   # Plex uses one table for artists, albums, and tracks.
-  class PlexMetadataItem < ActiveRecord::Base
+  class PlexMetadataItem < Database::Record
     self.table_name = 'metadata_items'
 
     def self.instance_method_already_implemented?(method_name)
       return true if method_name == 'hash'
 
       super
+    end
+
+    def set_rating(rating, account_id)
+      setting_for(account_id).update!(rating: rating)
+    end
+
+    private
+
+    def setting_for(account_id)
+      PlexMetadataItemSetting.find_or_initialize_by(guid: guid, account_id: account_id)
     end
   end
 
@@ -34,32 +44,19 @@ module Am2plex
   class PlexAlbum < PlexMetadataItem
     belongs_to :artist, foreign_key: 'parent_id', class_name: 'Am2plex::PlexArtist', inverse_of: :albums
     has_many :tracks, foreign_key: 'parent_id', class_name: 'Am2plex::PlexTrack'
-    has_one :metadata_item_setting, primary_key: 'guid', foreign_key: 'guid',
-                                    class_name: 'Am2plex::PlexMetadataItemSetting'
     default_scope { where(metadata_type: 9) }
-
-    def set_rating(rating, account_id)
-      build_metadata_item_setting unless metadata_item_setting
-      metadata_item_setting.update(rating: rating, account_id: account_id)
-    end
   end
 
   # A track row (metadata_type 10).
   class PlexTrack < PlexMetadataItem
     belongs_to :album, foreign_key: 'parent_id', class_name: 'Am2plex::PlexAlbum', inverse_of: :tracks
-    has_one :metadata_item_setting, primary_key: 'guid', foreign_key: 'guid',
-                                    class_name: 'Am2plex::PlexMetadataItemSetting'
     has_many :metadata_item_views, primary_key: 'guid', foreign_key: 'guid',
                                    class_name: 'Am2plex::PlexMetadataItemView'
     default_scope { where(metadata_type: 10) }
 
-    def set_rating(rating, account_id)
-      build_metadata_item_setting unless metadata_item_setting
-      metadata_item_setting.update(rating: rating, account_id: account_id)
-    end
-
-    def add_listen_at(datetime, account_id, device_id)
-      metadata_item_views.create(
+    def add_listens(count, datetime, account_id, device_id)
+      timestamp = datetime.to_i
+      attributes = {
         thumb_url: '',
         account_id: account_id,
         guid: guid,
@@ -70,23 +67,24 @@ module Am2plex
         parent_title: album.title,
         index: index,
         title: title,
-        viewed_at: datetime.to_i,
+        viewed_at: timestamp,
         grandparent_guid: album.artist.guid,
         device_id: device_id
-      )
+      }
+      count.times { metadata_item_views.create!(attributes) }
 
-      build_metadata_item_setting unless metadata_item_setting
-      metadata_item_setting.update(
-        view_count: (metadata_item_setting.view_count || 0) + 1,
-        last_viewed_at: datetime.to_i
+      setting = setting_for(account_id)
+      setting.update!(
+        view_count: setting.view_count.to_i + count,
+        last_viewed_at: [setting.last_viewed_at&.to_i, timestamp].compact.max
       )
     end
 
-    def add_skip_at(datetime, _account_id, _device_id)
-      build_metadata_item_setting unless metadata_item_setting
-      metadata_item_setting.update(
-        skip_count: (metadata_item_setting.skip_count || 0) + 1,
-        last_skipped_at: datetime.to_i
+    def add_skips(count, datetime, account_id)
+      setting = setting_for(account_id)
+      setting.update!(
+        skip_count: setting.skip_count.to_i + count,
+        last_skipped_at: [setting.last_skipped_at&.to_i, datetime.to_i].compact.max
       )
     end
   end

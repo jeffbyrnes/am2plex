@@ -1,17 +1,18 @@
 # frozen_string_literal: true
 
-require 'yaml'
-require 'json'
 require 'date'
+require 'json'
+require 'yaml'
 
 module Am2plex
-  # Loads the YAML config and exposes it to the rest of the app. All file paths
-  # in the config (the library export, the Plex DB, the optional mapping files)
-  # are resolved relative to the config file's own directory, so you can keep
-  # everything together and run `am2plex` from anywhere.
+  # Loads import settings and resolves paths relative to the YAML file.
   class Config
-    # Tuning defaults applied when a key is absent from the YAML.
     DEFAULTS = {
+      'library' => 'apple-music.xml',
+      'database' => 'plexdb.sqlite',
+      'artist_mapping' => 'artist_mapping.json',
+      'album_mapping' => 'album_mapping.json',
+      'track_mapping' => 'track_mapping.json',
       'minimum_plays' => 3,
       'minimum_skips' => 2,
       'import_plays' => true,
@@ -25,13 +26,17 @@ module Am2plex
     end
 
     def initialize(path)
-      raise Error, "Config file not found: #{path}" unless File.exist?(path)
-
       @dir = File.dirname(File.expand_path(path))
-      @data = DEFAULTS.merge(YAML.safe_load_file(path) || {})
+      data = YAML.safe_load_file(path, permitted_classes: [Date])
+      data = {} if data.nil?
+      raise Error, "Expected a YAML mapping in #{path}" unless data.is_a?(Hash)
+
+      @data = DEFAULTS.merge(data)
+      validate_preferences!
+    rescue Psych::Exception, SystemCallError => e
+      raise Error, "Cannot read config #{path}: #{e.message}"
     end
 
-    # Raw setting lookup (minimum_plays, account_id, import_* flags, ...).
     def [](key)
       @data[key]
     end
@@ -57,34 +62,60 @@ module Am2plex
     end
 
     def default_date
-      DateTime.parse(@data.fetch('default_date', DateTime.now.to_s))
+      value = self['default_date']
+      value.nil? ? DateTime.now : DateTime.iso8601(value.to_s)
+    rescue Date::Error
+      raise Error, "Invalid default_date #{value.inspect}. Use YYYY-MM-DD."
+    end
+
+    def validate_import!
+      validate_integer!('account_id', minimum: 1)
+      validate_integer!('device_id', minimum: 1) if self['import_plays']
     end
 
     private
 
-    # Resolve a configured path (absolute, or relative to the config file's dir).
-    def resolve(key)
-      value = @data[key]
-      return nil if value.nil? || value.to_s.empty?
-
-      File.absolute_path?(value) ? value : File.join(@dir, value)
+    def validate_preferences!
+      %w[minimum_plays minimum_skips].each { |key| validate_integer!(key, minimum: 0) }
+      %w[import_plays import_skips import_track_ratings import_album_ratings].each do |key|
+        raise Error, "#{key} must be true or false" unless [true, false].include?(self[key])
+      end
     end
 
-    # A path that must be present and exist (library export, Plex DB).
+    def validate_integer!(key, minimum:)
+      value = self[key]
+      raise Error, "#{key} must be an integer of at least #{minimum}" unless value.is_a?(Integer) && value >= minimum
+    end
+
+    def resolve(key)
+      value = self[key]
+      return if value.nil? || value == ''
+
+      raise Error, "#{key} must be a file path" unless value.is_a?(String)
+
+      File.expand_path(value, @dir)
+    end
+
     def require_path(key)
       path = resolve(key)
-      raise Error, "Config is missing the '#{key}' path" if path.nil?
-      raise Error, "#{key} file not found: #{path}" unless File.exist?(path)
+      raise Error, "Config missing '#{key}' path" unless path
+      raise Error, "#{key} file not found: #{path}" unless File.file?(path)
 
       path
     end
 
-    # An optional mapping file: absent or unreadable simply means "no mappings".
     def load_mapping(key)
       path = resolve(key)
-      return {} if path.nil? || !File.exist?(path)
+      return {} unless path && File.exist?(path)
 
-      JSON.parse(File.read(path))
+      mapping = JSON.parse(File.read(path))
+      unless mapping.is_a?(Hash) && mapping.values.all? { |value| value.is_a?(String) && !value.strip.empty? }
+        raise Error, "#{path} must contain a JSON object mapping names to nonempty strings"
+      end
+
+      mapping
+    rescue JSON::ParserError, SystemCallError => e
+      raise Error, "Cannot read mapping #{path}: #{e.message}"
     end
   end
 end
