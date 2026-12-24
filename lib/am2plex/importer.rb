@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require 'cgi'
 require 'json'
 require 'itunes_parser'
 
@@ -84,8 +83,8 @@ module Am2plex
       return false if track['Track Type'] == 'Remote'
       return false if track['Kind'].to_s.include?('HLS')
 
-      location = CGI.unescape(track['Location'].to_s).downcase.chomp('/')
-      !location.empty? && !location.end_with?('.movpkg')
+      path = MatchText.apple_file_path(track['Location'])
+      path && !path.chomp('/').downcase.end_with?('.movpkg')
     end
 
     def match_tracks(tracks)
@@ -94,17 +93,9 @@ module Am2plex
       matched = []   # [apple_music_track, PlexTrack]
       unmatched = [] # apple_music_track
 
+      matcher = Matcher.new(@config)
       tracks.each do |apple_music_track|
-        # Path match is exact (Plex mirrors the Apple files); album+title is a
-        # fallback for anything whose location doesn't line up.
-        plex_track = PlexTrack.match_by_path(apple_music_track['Location']) ||
-                     PlexTrack.match(
-                       apple_music_track['Name'],
-                       apple_music_track['Album'],
-                       artist: apple_music_track['Album Artist'] || apple_music_track['Artist'],
-                       track_number: apple_music_track['Track Number']
-                     )
-
+        plex_track = matcher.match(apple_music_track)
         if plex_track
           matched << [apple_music_track, plex_track]
         else

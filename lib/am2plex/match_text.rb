@@ -1,49 +1,48 @@
 # frozen_string_literal: true
 
-require 'cgi'
+require 'uri'
 
 module Am2plex
-  # Aggressive, symmetric text normalization used to compare Apple Music titles
-  # against Plex titles. Applied to BOTH sides so spelling differences (diacritics,
-  # apostrophe/dash variants, "&" vs "and", a leading "The", punctuation) stop
-  # blocking otherwise-identical matches.
+  # Normalizes Apple Music and Plex paths and titles before comparing them.
   module MatchText
     module_function
 
     EDITION = /
-      [(\[][^)\]]*
-      (?:remaster|deluxe|edition|expanded|anniversary|bonus|mono|stereo|version|reissue)
-      [^)\]]*[)\]]
+      [\[(]\s*
+      (?:(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})? |
+         (?:deluxe|expanded|bonus|\w+\s+anniversary)(?:\s+edition)? |
+         reissue)
+      \s*[\])]
     /ix
+    MUSIC_ROOT = %r{\A.*?/media/music/}i
+    LOCAL_FILE_URL = %r{\Afile://(?:localhost)?(?=/)}i
 
-    def normalize(str)
-      return '' if str.nil?
-
-      str = str.unicode_normalize(:nfkd)
-      str = str.chars.grep_v(/\p{Mn}/).join # strip diacritics
-      str = str.downcase
-      str = str.gsub(/[’‘'`]/, '').gsub(/[‐\-–—]/, ' ') # drop apostrophes, dashes -> space
-      str = str.gsub(/\s*&\s*/, ' and ')                # & -> and
-      str = str.gsub(/\bthe\b/, ' ')                    # drop "the"
-      str = str.gsub(/[^[:alnum:]\s]/, ' ')             # drop remaining punctuation
-      str.gsub(/\s+/, ' ').strip
+    def normalize(name)
+      name.to_s.unicode_normalize(:nfkd)
+          .gsub(/\p{Mn}/, '')
+          .downcase
+          .gsub(/[’‘'`]/, '')
+          .gsub('&', ' and ')
+          .gsub(/[^[:alnum:]]+/, ' ')
+          .strip
+          .sub(/\Athe /, '')
     end
 
-    # Normalize after stripping "(Deluxe Edition)"/"(Remastered)"-style qualifiers,
-    # so an Apple album matches its differently-tagged Plex counterpart.
-    def base(str)
-      normalize(str.to_s.gsub(EDITION, ''))
+    def base(name)
+      normalize(name.to_s.gsub(EDITION, ''))
     end
 
-    # Path below the music library root ("Artist/Album/Track.ext"), normalized for
-    # comparison. The Plex library is a 1:1 copy of the Apple Music files, so this
-    # relative path is identical on both sides once the differing root prefix,
-    # URL-encoding, unicode form (macOS NFD vs. Linux NFC) and case are reconciled.
-    MUSIC_ROOT = %r{.*/media/music/}i
+    def apple_file_path(location)
+      return unless location.is_a?(String)
+      return location if location.start_with?('/')
+      return unless LOCAL_FILE_URL.match?(location)
 
-    def relative_path(path)
-      decoded = CGI.unescape(path.to_s.sub(%r{\Afile://}, ''))
-      decoded.sub(MUSIC_ROOT, '').unicode_normalize(:nfc).downcase.chomp('/')
+      path = URI::DEFAULT_PARSER.unescape(location.sub(LOCAL_FILE_URL, ''))
+      path if path.valid_encoding?
+    end
+
+    def path_key(path)
+      path.to_s.sub(MUSIC_ROOT, '').unicode_normalize(:nfc).downcase
     end
   end
 end
